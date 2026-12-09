@@ -320,3 +320,15 @@ DeliveryBot 提供五種搬運模式，可依照實際需求選擇。
 本專案可能隨時更新、修改或停止維護，恕不保證持續提供更新或技術支援。
 
 使用本專案前，請詳閱 LICENSE 授權文件。
+
+
+---
+
+## ☕ Support the Project
+
+If you find DeliveryBot useful, consider supporting its development!
+
+<a href="https://ko-fi.com/liz82258" target="_blank">
+  <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" />
+</a>
+
