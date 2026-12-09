@@ -1,0 +1,31 @@
+{
+  "server": {
+    "host": "mcfallout.net",
+    "port": 25565,
+    "version": "1.21.11"
+  },
+  "webui": {
+    "host": "127.0.0.1",
+    "port": 3738
+  },
+  "accounts": {
+    "storageDir": ".runtime/accounts",
+    "importExternalCaches": true,
+    "externalCacheRoots": []
+  },
+  "defaults": {
+    "shard": "1",
+    "travelType": "homes",
+    "sourceTravelTarget": "start",
+    "targetTravelTarget": "end",
+    "dimension": "overworld"
+  },
+  "reconnect": {
+    "enabled": false,
+    "maxRetries": 3,
+    "delaysMs": [10000, 30000, 60000]
+  },
+  "notifications": {
+    "discordWebhookUrl": ""
+  }
+}

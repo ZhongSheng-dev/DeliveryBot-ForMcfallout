@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>DeliveryBot</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <h1 class="app-title">DeliveryBot</h1>
+      <div class="status-pills">
+        <span id="sse-badge" class="pill">連線中</span>
+        <span id="runner-badge" class="pill">idle</span>
+      </div>
+    </header>
+
+    <div id="status-banner" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <div class="tablist" role="tablist" aria-label="主要功能分頁">
+      <button type="button" role="tab" id="tab-monitor" aria-selected="true" tabindex="0">監控</button>
+      <button type="button" role="tab" id="tab-queue" aria-selected="false" tabindex="-1">工作佇列</button>
+      <button type="button" role="tab" id="tab-editor" aria-selected="false" tabindex="-1">工作編輯</button>
+      <button type="button" role="tab" id="tab-settings" aria-selected="false" tabindex="-1">帳號與設定</button>
+    </div>
+
+    <main class="tab-panels">
+      <!-- Panel 1: Monitor -->
+      <section role="tabpanel" id="panel-monitor" aria-labelledby="tab-monitor">
+        <div class="panel-body">
+          <div class="card">
+            <div id="ambient-strip" class="ambient-strip" data-state="idle" role="status" aria-live="polite">
+              <div class="ambient-meta">
+                <span id="ambient-queue-info">單次任務模式</span>
+                <span id="ambient-label" class="ambient-label">待命</span>
+              </div>
+              <div class="ambient-bar" aria-hidden="true"></div>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="start-queue-btn" class="primary">開始佇列</button>
+              <button type="button" id="start-btn">單次執行</button>
+              <button type="button" id="pause-btn">暫停</button>
+              <button type="button" id="resume-btn">繼續</button>
+              <button type="button" id="skip-job-btn">跳過此工作</button>
+              <button type="button" id="pause-after-btn">做完本工作暫停</button>
+              <button type="button" id="stop-handoff-btn">收尾後停止</button>
+              <button type="button" id="stop-btn" class="danger">安全停止</button>
+              <button type="button" id="reset-btn">重置進度</button>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi">
+                <span class="kpi-label">帳號 / 狀態</span>
+                <span class="kpi-val" id="stat-status">-</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">階段</span>
+                <span class="kpi-val" id="stat-phase">idle</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">分流 / 座標</span>
+                <span class="kpi-val" id="stat-pos">-</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">已搬運</span>
+                <span class="kpi-val" id="stat-delivered">0</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">趟數 / 身上與終界箱</span>
+                <span class="kpi-val" id="stat-carried">0 / 0+0</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">速率 / 預估剩餘</span>
+                <span class="kpi-val" id="stat-rate">-</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="task-progress">進度 · <span id="progress-label">0</span></label>
+              <progress id="task-progress" max="100" value="0"></progress>
+            </div>
+
+            <div id="chest-snapshots-wrap" class="chips" hidden></div>
+
+            <div class="field">
+              <label for="logs-box">事件紀錄</label>
+              <div id="logs-box" class="logs" aria-live="off"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel 2: Queue -->
+      <section role="tabpanel" id="panel-queue" aria-labelledby="tab-queue" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <div class="section-head">
+              <h2 class="section-title">工作佇列</h2>
+              <div class="btn-row">
+                <select id="queue-preset-select" aria-label="從範本選擇工作" style="width:auto;min-width:180px"></select>
+                <button type="button" id="queue-add-preset-btn" class="primary">從範本加入</button>
+                <button type="button" id="queue-new-job-btn">新建工作</button>
+                <button type="button" id="queue-reset-btn">重置狀態</button>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <span class="check-row">
+                <input type="checkbox" id="queue-loop-chk">
+                <label for="queue-loop-chk">循環執行</label>
+              </span>
+              <div class="btn-row">
+                <label for="queue-error-policy">工作失敗時</label>
+                <select id="queue-error-policy" style="width:auto">
+                  <option value="stop">停機</option>
+                  <option value="skip">跳過換下一個</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="queue-warnings" hidden></div>
+            <div id="queue-list" class="job-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel 3: Job Editor & Templates -->
+      <section role="tabpanel" id="panel-editor" aria-labelledby="tab-editor" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <div class="section-head">
+              <h2 class="section-title">工作範本</h2>
+              <form id="preset-search-form" class="btn-row">
+                <label for="preset-query" class="sr-only">搜尋範本</label>
+                <input type="search" id="preset-query" placeholder="搜尋範本名稱或分流" style="width:220px">
+                <button type="submit">搜尋</button>
+                <button type="button" id="preset-refresh-btn">全部</button>
+              </form>
+            </div>
+            <div id="preset-list" class="job-list"></div>
+          </div>
+
+          <form id="task-form" class="card">
+            <div class="section-head">
+              <h2 class="section-title" id="editor-heading">工作設定</h2>
+              <span id="editing-job-badge" class="pill" hidden></span>
+            </div>
+
+            <div class="row">
+              <div class="field">
+                <label for="job-name-input">工作名稱</label>
+                <input type="text" id="job-name-input" placeholder="例如：工作1 界伏盒">
+              </div>
+              <div class="field">
+                <label for="topology-select">箱子拓撲</label>
+                <select id="topology-select">
+                  <option value="one_to_one">1 對 1</option>
+                  <option value="many_to_one">多對 1</option>
+                  <option value="one_to_many">1 對多</option>
+                  <option value="many_to_many">多對多</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="mode-select">搬運模式</label>
+                <select id="mode-select">
+                  <option value="drain_once">清空來源箱</option>
+                  <option value="fill_target">塞滿目標箱</option>
+                  <option value="target_count">搬運固定數量</option>
+                  <option value="continuous_watch">有貨就搬（長期掛機）</option>
+                  <option value="keep_stock">目標補貨（低水位才搬）</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="field">
+                <label for="filter-mode-select">搬運物品</label>
+                <select id="filter-mode-select">
+                  <option value="filled_shulker_box">有貨界伏盒</option>
+                  <option value="custom_items">自訂 Item ID</option>
+                </select>
+              </div>
+              <div class="field" id="shulker-rule-wrap">
+                <label for="shulker-rule-select">界伏盒條件</label>
+                <select id="shulker-rule-select">
+                  <option value="non_empty">非空即搬</option>
+                  <option value="strict_full_27">27 格全滿</option>
+                </select>
+              </div>
+              <div class="field" id="custom-items-wrap" hidden>
+                <label for="custom-items-input">Item ID（逗號分隔）</label>
+                <input type="text" id="custom-items-input" autocapitalize="none" spellcheck="false" placeholder="stone,deepslate">
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="field">
+                <label for="qty-amount-input">固定數量</label>
+                <input type="number" id="qty-amount-input" min="0" step="1" value="0">
+              </div>
+              <div class="field">
+                <label for="qty-unit-select">單位</label>
+                <select id="qty-unit-select">
+                  <option value="double_chests">大箱 (×54)</option>
+                  <option value="items">盒 / 個</option>
+                  <option value="stacks">組 (×64)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ender-policy-select">終界箱 +27 格</label>
+                <div class="btn-row">
+                  <span class="check-row">
+                    <input type="checkbox" id="ender-enabled-chk" checked>
+                    <label for="ender-enabled-chk">啟用</label>
+                  </span>
+                  <select id="ender-policy-select" style="flex:1">
+                    <option value="fallback_inventory_only">失敗時降級主背包</option>
+                    <option value="strict_required">失敗時停機</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div id="qty-preview" class="meta-line"></div>
+
+            <div class="sub-box">
+              <div class="section-head">
+                <span class="job-title">來源端點</span>
+                <button type="button" id="add-source-btn" class="small">新增來源</button>
+              </div>
+              <div id="sources-container" class="job-list"></div>
+            </div>
+
+            <div class="sub-box">
+              <div class="section-head">
+                <span class="job-title">目標端點</span>
+                <button type="button" id="add-target-btn" class="small">新增目標</button>
+              </div>
+              <div id="targets-container" class="job-list"></div>
+            </div>
+
+            <div class="sub-box">
+              <span class="job-title">交接殘留處理</span>
+              <div class="row">
+                <div class="field">
+                  <label for="leftover-policy-select">殘留物品去向</label>
+                  <select id="leftover-policy-select">
+                    <option value="auto">自動（有填暫放座標放指定箱，否則放回最後空來源箱）</option>
+                    <option value="return_last_emptied_source">放回最後拿空的來源箱</option>
+                    <option value="dump_endpoint">放回指定殘留暫放箱</option>
+                    <option value="return_any_source">依序放回有空位的來源箱</option>
+                    <option value="push_to_targets">繼續塞入本工作目標箱</option>
+                    <option value="keep_if_next_job_same_filter">下一工作相同篩選時保留</option>
+                    <option value="stop_and_alert">停機告警</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="leftover-shard-input">指定暫放箱分流（選填）</label>
+                  <input type="text" id="leftover-shard-input" placeholder="留空表示不指定">
+                </div>
+                <div class="field">
+                  <label for="leftover-travel-input">傳送目標（/homes）</label>
+                  <input type="text" id="leftover-travel-input" placeholder="start">
+                </div>
+              </div>
+              <div class="field">
+                <label for="leftover-coord-input">指定暫放箱座標（選填，例如 100 64 200）</label>
+                <div class="chest-row">
+                  <input type="text" id="leftover-coord-input" placeholder="x y z">
+                  <button type="button" id="leftover-use-pos-btn" class="small">填入機器人位置</button>
+                  <button type="button" id="leftover-clear-btn" class="small">清除</button>
+                </div>
+              </div>
+            </div>
+
+            <details class="fold">
+              <summary>進階參數與單工作上限</summary>
+              <div class="fold-body">
+                <div class="row">
+                  <div class="field">
+                    <label for="limit-max-trips">單工作最大趟數（選填）</label>
+                    <input type="number" id="limit-max-trips" min="1" placeholder="無上限">
+                  </div>
+                  <div class="field">
+                    <label for="limit-max-minutes">單工作最長分鐘（選填）</label>
+                    <input type="number" id="limit-max-minutes" min="1" placeholder="無上限">
+                  </div>
+                  <div class="field">
+                    <label for="interact-radius">開箱互動半徑</label>
+                    <input type="number" id="interact-radius" value="4.5" min="1" max="6" step="0.5">
+                  </div>
+                </div>
+                <div class="row">
+                  <div class="field">
+                    <label for="source-refill-ms">來源暫空重檢 (ms)</label>
+                    <input type="number" id="source-refill-ms" value="4000" min="500">
+                  </div>
+                  <div class="field">
+                    <label for="source-empty-count">空箱確認次數</label>
+                    <input type="number" id="source-empty-count" value="3" min="1" max="20">
+                  </div>
+                  <div class="field">
+                    <label for="target-drain-ms">目標暫滿重檢 (ms)</label>
+                    <input type="number" id="target-drain-ms" value="4000" min="500">
+                  </div>
+                  <div class="field">
+                    <label for="target-full-max-ms">滿箱最大等待 (ms)</label>
+                    <input type="number" id="target-full-max-ms" value="120000" min="1000">
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="sub-box">
+              <div class="row">
+                <div class="field">
+                  <label for="preset-name-input">另存範本名稱（存為範本時填寫）</label>
+                  <input type="text" id="preset-name-input" placeholder="範本名稱">
+                </div>
+                <div class="field">
+                  <label for="preset-desc-input">備註</label>
+                  <input type="text" id="preset-desc-input" placeholder="選填">
+                </div>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="save-to-queue-btn" class="primary">加入佇列</button>
+                <button type="button" id="cancel-edit-job-btn" hidden>取消編輯</button>
+                <button type="button" id="save-preset-btn">存為範本</button>
+                <button type="submit">套用單次執行</button>
+                <button type="button" id="dry-run-btn">試跑檢查</button>
+              </div>
+              <div id="dry-run-result" class="meta-line" hidden></div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Panel 4: Accounts & Settings -->
+      <section role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <h2 class="section-title">Minecraft 帳號</h2>
+            <div class="row">
+              <div class="field">
+                <label for="account-select">使用帳號</label>
+                <div class="btn-row">
+                  <select id="account-select" style="flex:1"></select>
+                  <button type="button" id="set-default-account-btn">設為預設帳號</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="login-account-btn">帳號操作</label>
+                <div class="btn-row">
+                  <button type="button" id="login-account-btn" class="primary">登入 Microsoft 帳號</button>
+                  <button type="button" id="delete-account-btn" class="danger">刪除本機帳號</button>
+                  <button type="button" id="probe-btn">實測終界箱</button>
+                </div>
+              </div>
+            </div>
+            <div id="account-hint" class="meta-line"></div>
+
+            <div id="login-box" class="sub-box" hidden>
+              <div id="login-status-text" class="job-title">請求驗證碼中...</div>
+              <div id="login-prompt-area" hidden>
+                <div class="btn-row">
+                  <a id="login-link" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer">前往 microsoft.com/link 授權</a>
+                </div>
+                <div class="btn-row" style="margin-top:8px">
+                  <code id="login-code" class="login-code">-</code>
+                  <button type="button" id="login-copy-btn">複製代碼</button>
+                  <button type="button" id="login-cancel-btn" class="danger">取消</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <form id="settings-form" class="card">
+            <h2 class="section-title">連線與通知設定</h2>
+            <div class="row">
+              <div class="field">
+                <label for="reconnect-enabled-chk">斷線自動重連</label>
+                <span class="check-row">
+                  <input type="checkbox" id="reconnect-enabled-chk">
+                  <label for="reconnect-enabled-chk">啟用（10s / 30s / 60s 退避）</label>
+                </span>
+              </div>
+              <div class="field">
+                <label for="reconnect-retries-input">最大重試次數</label>
+                <input type="number" id="reconnect-retries-input" min="0" max="20" value="3">
+              </div>
+              <div class="field">
+                <label for="skip-travel-blocks-input">近距略過傳送距離（格）</label>
+                <input type="number" id="skip-travel-blocks-input" min="0" max="64" value="12">
+              </div>
+            </div>
+            <div class="field">
+              <label for="webhook-url-input">Discord Webhook 網址（選填）</label>
+              <div class="btn-row">
+                <input type="url" id="webhook-url-input" placeholder="https://discord.com/api/webhooks/..." style="flex:1">
+                <button type="button" id="test-webhook-btn">測試通知</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="primary">儲存設定</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

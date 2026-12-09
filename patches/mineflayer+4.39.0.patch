@@ -1,0 +1,130 @@
+diff --git a/node_modules/mineflayer/lib/plugins/entities.js b/node_modules/mineflayer/lib/plugins/entities.js
+index 9fcb6f9..adc5138 100644
+--- a/node_modules/mineflayer/lib/plugins/entities.js
++++ b/node_modules/mineflayer/lib/plugins/entities.js
+@@ -829,6 +829,7 @@ function inject (bot) {
+   bot.moveVehicle = moveVehicle
+ 
+   function swingArm (arm = 'right', showHand = true) {
++    return
+     const hand = arm === 'right' ? 0 : 1
+     const packet = {}
+     if (showHand) packet.hand = hand
+diff --git a/node_modules/mineflayer/lib/plugins/physics.js b/node_modules/mineflayer/lib/plugins/physics.js
+index bd36f96..f4acd29 100644
+--- a/node_modules/mineflayer/lib/plugins/physics.js
++++ b/node_modules/mineflayer/lib/plugins/physics.js
+@@ -357,6 +357,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+   }
+ 
+   bot.lookAt = async (point, force) => {
++    return
+     const delta = point.minus(bot.entity.position.offset(0, bot.entity.eyeHeight, 0))
+     const yaw = Math.atan2(-delta.x, -delta.z)
+     const groundDistance = Math.sqrt(delta.x * delta.x + delta.z * delta.z)
+diff --git a/node_modules/mineflayer/lib/loader.js b/node_modules/mineflayer/lib/loader.js
+index 9d83b73..45326f2 100644
+--- a/node_modules/mineflayer/lib/loader.js
++++ b/node_modules/mineflayer/lib/loader.js
+@@ -2,6 +2,7 @@ const mc = require('minecraft-protocol')
+ const { EventEmitter } = require('events')
+ const pluginLoader = require('./plugin_loader')
+ const plugins = {
++  sequence: require('./plugins/sequence'),
+   bed: require('./plugins/bed'),
+   title: require('./plugins/title'),
+   block_actions: require('./plugins/block_actions'),
+diff --git a/node_modules/mineflayer/lib/plugins/generic_place.js b/node_modules/mineflayer/lib/plugins/generic_place.js
+index 448dfc0..9981197 100644
+--- a/node_modules/mineflayer/lib/plugins/generic_place.js
++++ b/node_modules/mineflayer/lib/plugins/generic_place.js
+@@ -80,7 +80,7 @@ function inject (bot) {
+         cursorY: dy,
+         cursorZ: dz,
+         insideBlock: false,
+-        sequence: 0, // 1.19.0
++        sequence: bot._nextSequence(), // 1.19.0
+         worldBorderHit: false // 1.21.3
+       })
+     }
+diff --git a/node_modules/mineflayer/lib/plugins/inventory.js b/node_modules/mineflayer/lib/plugins/inventory.js
+index bab0eef..9c4f24b 100644
+--- a/node_modules/mineflayer/lib/plugins/inventory.js
++++ b/node_modules/mineflayer/lib/plugins/inventory.js
+@@ -27,7 +27,6 @@ function inject (bot, { hideErrors }) {
+   const windows = require('prismarine-windows')(bot.version)
+ 
+   let eatingTask = createDoneTask()
+-  let sequence = 0
+ 
+   let nextActionNumber = 0 // < 1.17
+   let stateId = -1
+@@ -119,7 +118,6 @@ function inject (bot, { hideErrors }) {
+ 
+   function activateItem (offHand = false) {
+     bot.usingHeldItem = true
+-    sequence++
+ 
+     if (bot.supportFeature('useItemWithBlockPlace')) {
+       bot._client.write('block_place', {
+@@ -133,7 +131,7 @@ function inject (bot, { hideErrors }) {
+     } else if (bot.supportFeature('useItemWithOwnPacket')) {
+       bot._client.write('use_item', {
+         hand: offHand ? 1 : 0,
+-        sequence,
++        sequence: bot._nextSequence(),
+         rotation: {
+           x: toNotchianYaw(bot.entity.yaw),
+           y: toNotchianPitch(bot.entity.pitch)
+@@ -236,7 +234,7 @@ function inject (bot, { hideErrors }) {
+         cursorY: cursorPos.y,
+         cursorZ: cursorPos.z,
+         insideBlock: false,
+-        sequence: 0, // 1.19.0+
++        sequence: bot._nextSequence(), // 1.19.0+
+         worldBorderHit: false // 1.21.3+
+       })
+     }
+diff --git a/node_modules/mineflayer/lib/plugins/digging.js b/node_modules/mineflayer/lib/plugins/digging.js
+index 5ae5552..d9131ba 100644
+--- a/node_modules/mineflayer/lib/plugins/digging.js
++++ b/node_modules/mineflayer/lib/plugins/digging.js
+@@ -130,7 +130,8 @@ function inject (bot) {
+     bot._client.write('block_dig', {
+       status: 0, // start digging
+       location: block.position,
+-      face: bot.targetDigFace // default face is 1 (top)
++      face: bot.targetDigFace, // default face is 1 (top)
++      sequence: bot._nextSequence()
+     })
+     waitTimeout = setTimeout(finishDigging, waitTime)
+     bot.targetDigBlock = block
+@@ -149,7 +150,8 @@ function inject (bot) {
+         bot._client.write('block_dig', {
+           status: 2, // finish digging
+           location: bot.targetDigBlock.position,
+-          face: bot.targetDigFace // always the same as the start face
++          face: bot.targetDigFace, // always the same as the start face
++          sequence: bot._nextSequence()
+         })
+       }
+       bot.targetDigBlock = null
+@@ -178,7 +180,8 @@ function inject (bot) {
+       bot._client.write('block_dig', {
+         status: 1, // cancel digging
+         location: bot.targetDigBlock.position,
+-        face: cancellationDiggingFace
++        face: cancellationDiggingFace,
++        sequence: 0
+       })
+       const block = bot.targetDigBlock
+       bot.targetDigBlock = null
+diff --git a/node_modules/mineflayer/lib/plugins/sequence.js b/node_modules/mineflayer/lib/plugins/sequence.js
+new file mode 100644
+--- /dev/null
++++ b/node_modules/mineflayer/lib/plugins/sequence.js
+@@ -0,0 +1,4 @@
++module.exports = function injectSequence (bot) {
++  let sequence = 0
++  bot._nextSequence = () => ++sequence
++}

@@ -1,0 +1,63 @@
+diff --git a/node_modules/prismarine-auth/src/TokenManagers/LiveTokenManager.js b/node_modules/prismarine-auth/src/TokenManagers/LiveTokenManager.js
+index e1899d0..5d485ba 100644
+--- a/node_modules/prismarine-auth/src/TokenManagers/LiveTokenManager.js
++++ b/node_modules/prismarine-auth/src/TokenManagers/LiveTokenManager.js
+@@ -54,7 +54,7 @@ class LiveTokenManager {
+   async getAccessToken () {
+     const { token } = await this.cache.getCached()
+     if (!token) return
+-    const until = new Date(token.obtainedOn + token.expires_in) - Date.now()
++    const until = new Date(token.obtainedOn + token.expires_in * 1000) - Date.now()
+     const valid = until > 1000
+     return { valid, until, token: token.access_token }
+   }
+@@ -62,7 +62,7 @@ class LiveTokenManager {
+   async getRefreshToken () {
+     const { token } = await this.cache.getCached()
+     if (!token) return
+-    const until = new Date(token.obtainedOn + token.expires_in) - Date.now()
++    const until = new Date(token.obtainedOn + token.expires_in * 1000) - Date.now()
+     const valid = until > 1000
+     return { valid, until, token: token.refresh_token }
+   }
+diff --git a/node_modules/prismarine-auth/src/TokenManagers/MinecraftJavaTokenManager.js b/node_modules/prismarine-auth/src/TokenManagers/MinecraftJavaTokenManager.js
+index c190833..f7e4052 100644
+--- a/node_modules/prismarine-auth/src/TokenManagers/MinecraftJavaTokenManager.js
++++ b/node_modules/prismarine-auth/src/TokenManagers/MinecraftJavaTokenManager.js
+@@ -77,12 +77,32 @@ class MinecraftJavaTokenManager {
+   }
+ 
+   async fetchProfile (accessToken) {
++    const PROFILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
++    const { mcaProfile: cached } = await this.cache.getCached().catch(() => ({}))
++    const validCached = cached && cached.id && cached.name && Number.isFinite(cached.obtainedOn)
++    if (validCached && !this.forceRefresh && (Date.now() - cached.obtainedOn) < PROFILE_CACHE_TTL_MS) {
++      debug('[mc] using cached minecraft profile')
++      const { obtainedOn: _obtainedOn, ...profile } = cached
++      return profile
++    }
+     debug(`[mc] fetching minecraft profile with ${accessToken.slice(0, 16)}`)
+     const headers = { ...fetchOptions.headers, Authorization: `Bearer ${accessToken}` }
+-    const profile = await fetch(Endpoints.minecraftJava.profile, { headers })
+-      .then(checkStatus)
+-    debug(`[mc] got profile response: ${profile}`)
+-    return profile
++    try {
++      const profile = await fetch(Endpoints.minecraftJava.profile, { headers })
++        .then(checkStatus)
++      debug(`[mc] got profile response: ${profile}`)
++      if (profile && profile.id && profile.name) {
++        await this.cache.setCachedPartial({ mcaProfile: { ...profile, obtainedOn: Date.now() } }).catch(() => {})
++      }
++      return profile
++    } catch (err) {
++      if (validCached) {
++        debug('[mc] profile fetch failed, falling back to cached minecraft profile', err)
++        const { obtainedOn: _obtainedOn, ...profile } = cached
++        return profile
++      }
++      throw err
++    }
+   }
+ 
+   /**

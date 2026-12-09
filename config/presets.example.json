@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0.0",
+  "presets": [
+    {
+      "id": "example-shulker-transfer",
+      "name": "範例：界伏盒雙倉搬運",
+      "description": "可複製至 .runtime/presets.json 或直接在 WebUI 匯入修改座標",
+      "tags": ["shulker", "example"],
+      "config": {
+        "schemaVersion": "1.0.0",
+        "account": "default",
+        "topology": "many_to_many",
+        "mode": "fill_target",
+        "itemFilter": {
+          "mode": "filled_shulker_box",
+          "shulkerRule": "non_empty",
+          "customItemIds": []
+        },
+        "quantity": {
+          "unit": "double_chests",
+          "rawAmount": 0
+        },
+        "enderChest": {
+          "enabled": true,
+          "onFailure": "fallback_inventory_only"
+        },
+        "hopperOptions": {
+          "sourceRefillWaitMs": 4000,
+          "sourceEmptyConfirmCount": 3,
+          "targetDrainWaitMs": 4000,
+          "targetFullConfirmCount": 2,
+          "maxTargetFullWaitMs": 120000,
+          "interactRadius": 4.5
+        },
+        "sources": [
+          {
+            "id": "src-1",
+            "shard": "1",
+            "travelType": "homes",
+            "travelTarget": "start",
+            "dimension": "overworld",
+            "chests": [
+              "100 64 200",
+              "104 64 200"
+            ]
+          }
+        ],
+        "targets": [
+          {
+            "id": "tgt-1",
+            "shard": "1",
+            "travelType": "homes",
+            "travelTarget": "end",
+            "dimension": "overworld",
+            "chests": [
+              "200 70 300",
+              "204 70 300"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+node_modules/
+.runtime/
+*.log
+config/app.json
+config/local.json
+config/presets.json
+.env
+.env.local
+
