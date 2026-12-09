@@ -101,3 +101,34 @@ test('flyToNearChest retries forcedMove rubberband cleanly and aborts immediatel
   )
   assert.ok(Date.now() - t0 < 400)
 })
+
+test('flyToNearChest waits for delayed chunk load and reaches stacked chest in 2-block-tall carpeted corridor', async () => {
+  const { bot } = createOpenWorldBot({ x: 100.5, y: 29, z: 200.5 })
+  let chunkLoaded = false
+  setTimeout(() => { chunkLoaded = true }, 40)
+
+  // Corridor at y=29..30 (carpet on y=29), solid ceiling at y=31+, stacked chests at x=106, y=29..32, z=200
+  bot.blockAt = pos => {
+    if (!chunkLoaded) return null
+    if (pos.x === 106 && pos.z === 200 && pos.y >= 29 && pos.y <= 32) {
+      return { name: 'chest', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+    }
+    if (pos.y === 29 && pos.z === 200 && pos.x >= 100 && pos.x <= 105) {
+      return { name: 'white_carpet', boundingBox: 'block', shapes: [[0, 0, 0, 1, 0.0625, 1]] }
+    }
+    if (pos.y === 30 && pos.z === 200 && pos.x >= 100 && pos.x <= 105) {
+      return { name: 'air', boundingBox: 'empty', shapes: [] }
+    }
+    return { name: 'stone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+  }
+
+  const res = await flyToNearChest(bot, { x: 106, y: 32, z: 200 }, {
+    interactRadius: 4.5,
+    chunkWaitMs: 1000,
+    hopDelayMs: 0
+  })
+
+  assert.equal(res.arrived, true)
+  assert.equal(res.moved, true)
+  assert.equal(Math.floor(bot.entity.position.y), 29)
+})

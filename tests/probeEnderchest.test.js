@@ -5,11 +5,13 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 
 const {
+  DEFAULT_STRATEGIES,
   findEnderChestSlot,
   equipEnderChest,
   summarizeWindow,
   probeEnderChestOpen
 } = require('../lib/inventory/enderChestProbe')
+const { openEnderChestWindow } = require('../lib/inventory/enderChestManager')
 
 function createMockProbeBot () {
   const client = new EventEmitter()
@@ -141,7 +143,7 @@ test('probeEnderChestOpen falls back through default strategies and releases sne
 
   assert.equal(res.ok, true)
   assert.equal(res.winningStrategy, 'hold_sneak_use_item')
-  assert.equal(res.attempts.length, 4)
+  assert.equal(res.attempts.length, DEFAULT_STRATEGIES.length)
   assert.equal(bot.controlStates.sneak, false)
 
   // Verify timeout case also releases sneak and clears cleanly
@@ -156,7 +158,54 @@ test('probeEnderChestOpen falls back through default strategies and releases sne
   })
   assert.equal(timeoutRes.ok, false)
   assert.equal(timeoutRes.reason, 'no_strategy_opened_window')
-  assert.equal(timeoutRes.attempts.length, 4)
+  assert.equal(timeoutRes.attempts.length, DEFAULT_STRATEGIES.length)
   assert.equal(bot.controlStates.sneak, false)
   assert.equal(summarizeWindow(null), null)
+})
+
+test('openEnderChestWindow syncs bot.look and falls back to unfly strategy when flying blocks sneak', async () => {
+  const bot = createMockProbeBot()
+  bot.entity.onGround = false
+  bot.inventory.slots[36] = { name: 'ender_chest', count: 1, slot: 36 }
+  let lookCalls = 0
+  bot.look = async (yaw, pitch, force) => {
+    lookCalls++
+    bot.entity.yaw = yaw
+    bot.entity.pitch = pitch
+    assert.equal(force, true)
+  }
+
+  let isFlying = true
+  bot.on('mockPacket', (name, payload) => {
+    if (name === 'abilities') {
+      isFlying = (payload.flags & 2) !== 0
+    }
+    if (name === 'arm_animation' && bot.controlStates.sneak === true && !isFlying && bot.entity.pitch > 1) {
+      const win = {
+        id: 11,
+        type: 'minecraft:generic_9x3',
+        title: 'Ender Chest',
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        slots: new Array(63).fill(null)
+      }
+      bot.currentWindow = win
+      bot.emit('windowOpen', win)
+    }
+  })
+
+  const res = await openEnderChestWindow(bot, {
+    equipDelayMs: 0,
+    postCloseSettleMs: 0,
+    lookDelayMs: 0,
+    sneakDelayMs: 0,
+    tickIntervalMs: 0,
+    waitMs: 40
+  })
+
+  assert.equal(res.ok, true)
+  assert.equal(res.strategy, 'look_up_hold_sneak_unfly_arm_animation')
+  assert.ok(lookCalls >= 1)
+  // Flying restored in release() because onGround === false
+  assert.equal(isFlying, true)
 })
