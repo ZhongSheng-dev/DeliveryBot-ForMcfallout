@@ -287,3 +287,57 @@ test('travelToEndpoint only skips command when allowSkipWhenNear is true and wit
 
   await session.disconnect()
 })
+
+test('createBotSession tracks server abilities across shard switch and activates /fly when allowFlying is false', async () => {
+  const bot = createMockBot()
+  bot.on('mockChat', msg => {
+    if (msg === '/ts 9') {
+      setTimeout(() => {
+        bot._client.emit('state', 'configuration')
+        bot._client.state = 'configuration'
+      }, 5)
+      setTimeout(() => {
+        bot._client.state = 'play'
+        bot._client.emit('state', 'play')
+        bot._client.emit('abilities', { flags: 0, flyingSpeed: 0.05, walkingSpeed: 0.1 })
+        bot.tablist.header = { text: '分流 9' }
+        bot._client.emit('playerlist_header', { header: { text: '分流 9' } })
+      }, 15)
+    } else if (msg === '/fly') {
+      setTimeout(() => {
+        bot._client.emit('abilities', { flags: 0x04, flyingSpeed: 0.05, walkingSpeed: 0.1 })
+      }, 10)
+    }
+  })
+
+  const session = createBotSession(
+    { host: 'localhost', port: 25565, username: 'tester', auth: 'offline', version: '1.21.11' },
+    { mineflayer: { createBot: () => bot }, prismarineChat: createFakePrismarineChat }
+  )
+
+  const connectPromise = session.connect()
+  bot._client.emit('abilities', { flags: 0x06, flyingSpeed: 0.05, walkingSpeed: 0.1 })
+  bot.tablist.header = { text: '分流 1' }
+  bot.emit('login')
+  bot.emit('spawn')
+  await connectPromise
+
+  const initialObs = session.getAbilitiesObservation()
+  assert.equal(initialObs.observed, true)
+  assert.equal(initialObs.allowFlying, true)
+  assert.equal(initialObs.isFlying, true)
+
+  await session.ensureShard('9', { timeoutMs: 2000, attemptTimeoutMs: 500, backoffMs: 50 })
+  const afterSwitch = session.getAbilitiesObservation()
+  assert.equal(afterSwitch.observed, true)
+  assert.equal(afterSwitch.allowFlying, false)
+
+  const ensured = await session.ensureFlightCapability({ engageFlight: true, commandWaitMs: 500, pollIntervalMs: 10 })
+  assert.equal(ensured.ok, true)
+  assert.equal(ensured.toggledFly, true)
+  assert.equal(session.getAbilitiesObservation().allowFlying, true)
+  assert.equal(session.getAbilitiesObservation().isFlying, true)
+  assert.deepEqual(bot.chatMessages, ['/ts 9', '/fly'])
+
+  await session.disconnect()
+})

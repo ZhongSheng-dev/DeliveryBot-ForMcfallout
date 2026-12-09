@@ -695,13 +695,19 @@ function updateFilterVisibility () {
 function updateQtyPreview () {
   const raw = Math.max(0, Math.floor(Number(els.qtyAmount.value) || 0))
   const unit = els.qtyUnit.value
+  const mode = els.mode.value
   const total = unit === 'double_chests' ? raw * 54 : unit === 'stacks' ? raw * 64 : raw
   if (total === 0) {
-    els.qtyPreview.textContent = ''
+    els.qtyPreview.textContent = mode === 'target_count' ? '請填寫大於 0 的目標數量' : ''
     return
   }
   const withEnder = Math.ceil(total / 61)
-  els.qtyPreview.textContent = `目標換算：${total} 單位（含終界箱約 ${withEnder} 趟）`
+  if (mode === 'continuous_watch' || mode === 'keep_stock') {
+    els.qtyPreview.textContent = `提醒：此長期監控模式不會依固定數量停機（若要在 ${total} 單位停止，請選「搬運固定數量」或「塞滿目標箱」）`
+    return
+  }
+  const suffix = mode === 'target_count' ? '' : '，達上限即停止'
+  els.qtyPreview.textContent = `目標換算：${total} 單位（含終界箱約 ${withEnder} 趟${suffix}）`
 }
 
 function collectLeftoverFromForm () {
@@ -1058,6 +1064,7 @@ function renderLoginState (login) {
 }
 
 // --- Event Wiring ---
+els.mode.addEventListener('change', updateQtyPreview)
 els.filterMode.addEventListener('change', updateFilterVisibility)
 els.qtyAmount.addEventListener('input', updateQtyPreview)
 els.qtyUnit.addEventListener('change', updateQtyPreview)

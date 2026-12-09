@@ -6,7 +6,11 @@ const { EventEmitter } = require('node:events')
 const mcProtocol = require('minecraft-protocol')
 const { Vec3 } = require('vec3')
 
-const { flyToNearChest } = require('../lib/connection/flightNavigator')
+const {
+  flyToNearChest,
+  ensureFlightCapability,
+  isBotAirborne
+} = require('../lib/connection/flightNavigator')
 
 function createOpenWorldBot (startPos) {
   const bot = new EventEmitter()
@@ -131,4 +135,104 @@ test('flyToNearChest waits for delayed chunk load and reaches stacked chest in 2
   assert.equal(res.arrived, true)
   assert.equal(res.moved, true)
   assert.equal(Math.floor(bot.entity.position.y), 29)
+})
+
+test('ensureFlightCapability uses /fly only when allowFlying is false and refuses illegal flight when denied', async () => {
+  const { bot, writtenPackets } = createOpenWorldBot({ x: 100.5, y: 70, z: 200.5 })
+  bot.chatMessages = []
+  bot._abilitiesState = {
+    observed: true,
+    epoch: 0,
+    flags: 0x04,
+    isFlying: false,
+    allowFlying: true,
+    flyingSpeed: 0.05,
+    walkingSpeed: 0.1
+  }
+  bot.chat = msg => {
+    bot.chatMessages.push(msg)
+  }
+
+  // Case 1: already allowed -> must NOT toggle /fly off
+  const resAllowed = await ensureFlightCapability(bot, { engageFlight: true, sleep: async () => {} })
+  assert.equal(resAllowed.ok, true)
+  assert.equal(resAllowed.toggledFly, false)
+  assert.deepEqual(bot.chatMessages, [])
+  assert.ok(writtenPackets.some(p => p.name === 'abilities' && p.params.flags === 2))
+  assert.equal(bot._abilitiesState.isFlying, true)
+
+  // Case 2: allowFlying false -> runs /fly once and succeeds when server grants bit 0x04
+  writtenPackets.length = 0
+  bot._abilitiesState.allowFlying = false
+  bot._abilitiesState.isFlying = false
+  bot._abilitiesState.flags = 0
+  bot.chat = msg => {
+    bot.chatMessages.push(msg)
+    if (msg === '/fly') {
+      setTimeout(() => {
+        bot._abilitiesState.flags = 0x04
+        bot._abilitiesState.allowFlying = true
+      }, 15)
+    }
+  }
+  const resToggled = await ensureFlightCapability(bot, {
+    engageFlight: true,
+    commandWaitMs: 500,
+    pollIntervalMs: 10
+  })
+  assert.equal(resToggled.ok, true)
+  assert.equal(resToggled.toggledFly, true)
+  assert.deepEqual(bot.chatMessages, ['/fly'])
+  assert.ok(writtenPackets.some(p => p.name === 'abilities' && p.params.flags === 2))
+
+  // Case 3: server denies /fly -> fails cleanly and never writes illegal abilities { flags: 2 }
+  writtenPackets.length = 0
+  bot.chatMessages.length = 0
+  bot._abilitiesState.allowFlying = false
+  bot._abilitiesState.isFlying = false
+  bot._abilitiesState.flags = 0
+  bot.chat = msg => {
+    bot.chatMessages.push(msg)
+    if (msg === '/fly') {
+      setTimeout(() => {
+        bot.emit('message', '§c你沒有權限使用此指令')
+      }, 10)
+    }
+  }
+  const resDenied = await ensureFlightCapability(bot, {
+    engageFlight: true,
+    commandWaitMs: 500,
+    pollIntervalMs: 10
+  })
+  assert.equal(resDenied.ok, false)
+  assert.equal(resDenied.reason, 'flight_permission_denied')
+  assert.equal(writtenPackets.some(p => p.name === 'abilities' && p.params.flags === 2), false)
+
+  // flyToNearChest should fail cleanly with flight_permission_denied instead of flying illegally
+  await assert.rejects(
+    () => flyToNearChest(bot, { x: 108, y: 64, z: 200 }, { hopDelayMs: 0 }),
+    err => err.code === 'flight_permission_denied'
+  )
+})
+
+test('flyToNearChest ensures active hover when already within interactRadius in mid-air', async () => {
+  const { bot, writtenPackets } = createOpenWorldBot({ x: 107.5, y: 66, z: 200.5 })
+  bot.entity.onGround = true // even if onGround wasn't updated yet, block below feet at y=65 is air
+  bot._abilitiesState = {
+    observed: true,
+    epoch: 0,
+    flags: 0x04,
+    isFlying: false,
+    allowFlying: true,
+    flyingSpeed: 0.05,
+    walkingSpeed: 0.1
+  }
+  assert.equal(isBotAirborne(bot), true)
+
+  const res = await flyToNearChest(bot, { x: 108, y: 64, z: 200 }, { interactRadius: 4.5, hopDelayMs: 0 })
+  assert.equal(res.arrived, true)
+  assert.equal(res.moved, false)
+  assert.ok(writtenPackets.some(p => p.name === 'abilities' && p.params.flags === 2))
+  assert.equal(bot._abilitiesState.isFlying, true)
+  assert.equal(bot.entity.onGround, false)
 })

@@ -9,6 +9,7 @@ const {
   acquireAccountLock
 } = require('../lib/auth/accountManager')
 const { createBotSession } = require('../lib/connection/shardTravel')
+const { isBotAirborne } = require('../lib/connection/flightNavigator')
 const {
   ALL_STRATEGIES,
   toNotchianPitch,
@@ -155,15 +156,6 @@ async function main () {
     process.stdout.write('Connecting to server...\n')
     const bot = await session.connect()
 
-    let abilitiesState = null
-    bot._client?.on?.('abilities', pkt => {
-      abilitiesState = {
-        flags: pkt?.flags ?? null,
-        flyingSpeed: pkt?.flyingSpeed ?? null,
-        walkingSpeed: pkt?.walkingSpeed ?? null
-      }
-    })
-
     const crouchFlagsObserved = []
     bot._client?.on?.('entity_metadata', pkt => {
       if (bot.entity && pkt?.entityId === bot.entity.id && Array.isArray(pkt.metadata)) {
@@ -191,8 +183,10 @@ async function main () {
     }
 
     const chunkLoaded = Boolean(bot.entity?.position && bot.blockAt?.(bot.entity.position) !== null)
-    const isFlying = Boolean(abilitiesState?.flags !== null && abilitiesState?.flags !== undefined && (abilitiesState.flags & 0x02))
-    process.stdout.write(`Server profile ready: ${session.getServerProfileObservation().ready}, chunkLoaded: ${chunkLoaded}, isFlying: ${isFlying}\n`)
+    const flightRes = await session.ensureFlightCapability({ engageFlight: isBotAirborne(bot) }).catch(() => null)
+    const abilitiesState = session.getAbilitiesObservation()
+    const isFlying = Boolean(abilitiesState.isFlying)
+    process.stdout.write(`Server profile ready: ${session.getServerProfileObservation().ready}, chunkLoaded: ${chunkLoaded}, allowFlying: ${abilitiesState.allowFlying}, isFlying: ${isFlying}, flightCheckOk: ${flightRes?.ok ?? 'unknown'}\n`)
 
     let travelReceipt = null
     if (opts.home || opts.warp) {
@@ -220,12 +214,13 @@ async function main () {
     const initialYaw = bot.entity?.yaw ?? null
     const initialPitch = bot.entity?.pitch ?? null
 
+    const latestAbilities = session.getAbilitiesObservation()
     process.stdout.write(`Running ender chest open probe (strategy=${opts.strategy}, waitMs=${opts.waitMs})...\n`)
     const probeResult = await probeEnderChestOpen(bot, {
       strategy: opts.strategy,
       allowBlockClick: opts.allowBlockClick,
       waitMs: opts.waitMs,
-      abilitiesState
+      abilitiesState: latestAbilities
     })
 
     const envDiag = {
@@ -237,9 +232,11 @@ async function main () {
       notchianPitch: initialPitch !== null ? Number(toNotchianPitch(initialPitch).toFixed(2)) : null,
       cursorBlock: initialCursorBlock,
       onGround: bot.entity?.onGround ?? null,
+      airborne: isBotAirborne(bot),
       chunkLoaded,
-      abilitiesFlags: abilitiesState?.flags ?? null,
-      isFlying,
+      abilitiesFlags: latestAbilities?.flags ?? null,
+      allowFlying: latestAbilities?.allowFlying ?? null,
+      isFlying: latestAbilities?.isFlying ?? null,
       quickBarSlot: bot.quickBarSlot ?? null,
       heldItemName: bot.heldItem?.name ?? null,
       heldItemSlot: bot.heldItem?.slot ?? null,

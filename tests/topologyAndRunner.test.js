@@ -114,12 +114,13 @@ function buildMockRunnerHarness (t, { chests, targetCapacities, travelFn }) {
       actions.push({ type: 'withdraw', chestKey: win.chestKey, count: took })
       return { transferred: took, noSpace: false, containerEmpty: list.length === 0 }
     },
-    depositToContainerFn: async (_bot, win) => {
+    depositToContainerFn: async (_bot, win, { maxItems = Infinity } = {}) => {
       const list = chests.get(win.chestKey) || []
       const cap = targetCapacities.get(win.chestKey) ?? 54
       let put = 0
-      for (let s = 9; s <= 44; s++) {
+      for (let s = 9; s <= 44 && put < maxItems; s++) {
         if (s === 36 || !bot.inventory.slots[s]) continue
+        if (bot.inventory.slots[s].name !== 'shulker_box') continue
         if (list.length >= cap) break
         list.push(bot.inventory.slots[s])
         bot.inventory.slots[s] = null
@@ -129,10 +130,11 @@ function buildMockRunnerHarness (t, { chests, targetCapacities, travelFn }) {
       return { transferred: put, containerFull: list.length >= cap, playerRemainingMatching: 0 }
     },
     locateReservedEnderChestFn: () => ({ slot: 36, item: bot.inventory.slots[36], inHotbar: true }),
-    stashToEnderChestFn: async (_bot, { maxItems }) => {
+    stashToEnderChestFn: async (_bot, { maxItems = Infinity } = {}) => {
       let stashed = 0
       for (let s = 9; s <= 44 && stashed < maxItems && enderItems.length < 27; s++) {
         if (s === 36 || !bot.inventory.slots[s]) continue
+        if (bot.inventory.slots[s].name !== 'shulker_box') continue
         enderItems.push(bot.inventory.slots[s])
         bot.inventory.slots[s] = null
         stashed++
@@ -483,4 +485,82 @@ test('deliveryRunner resolves account: default to user-configured defaultAccount
   assert.equal(snap.status, 'completed')
   assert.equal(seenSelector, 'PlayerTwo')
   assert.equal(snap.accountName, 'PlayerTwo')
+})
+
+test('deliveryRunner stops at exact 2 double chests (108) with 28 free slots + 27 ender chest in fill_target and target_count without overflow', async t => {
+  const mkShulkers = n => Array.from({ length: n }, () => ({ name: 'shulker_box', filled: true }))
+  const chests = new Map([
+    ['100,64,200', mkShulkers(300)],
+    ['200,70,300', []],
+    ['204,70,300', []]
+  ])
+  // Simulate hopper-draining targets that never become full
+  const targetCapacities = new Map([
+    ['200,70,300', 500],
+    ['204,70,300', 500]
+  ])
+
+  const { bot, enderItems, runner } = buildMockRunnerHarness(t, { chests, targetCapacities })
+  // Occupy 7 hotbar slots with tools/food -> exactly 28 free main slots (+ 27 ender = 55/trip)
+  for (let s = 37; s <= 43; s++) {
+    bot.inventory.slots[s] = { name: 'cooked_beef', count: 16 }
+  }
+
+  await runner.start({
+    account: 'PlayerOne',
+    topology: 'one_to_many',
+    mode: 'fill_target',
+    quantity: { unit: 'double_chests', rawAmount: 2 },
+    hopperOptions: { sourceEmptyConfirmCount: 1, targetFullConfirmCount: 2, sourceRefillWaitMs: 1, targetDrainWaitMs: 1 },
+    sources: [{ shard: '108', chests: ['100 64 200'] }],
+    targets: [{ shard: '68', chests: ['200 70 300', '204 70 300'] }]
+  })
+
+  for (let i = 0; i < 200 && runner.isRunning(); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  const snap = runner.getSnapshot()
+  assert.equal(snap.status, 'completed')
+  assert.equal(snap.lastOutcome, 'completed_target_count')
+  assert.equal(snap.deliveredCount, 108)
+  assert.equal(snap.tripsCompleted, 2)
+  assert.equal(snap.carriedMainCount, 0)
+  assert.equal(snap.carriedEnderCount, 0)
+  assert.equal(enderItems.length, 0)
+  assert.equal(chests.get('200,70,300').length + chests.get('204,70,300').length, 108)
+  assert.equal(chests.get('100,64,200').length, 300 - 108)
+})
+
+test('deliveryRunner never overflows target_count even if extra matching items already exist in ender chest', async t => {
+  const mkShulkers = n => Array.from({ length: n }, () => ({ name: 'shulker_box', filled: true }))
+  const chests = new Map([
+    ['100,64,200', mkShulkers(100)],
+    ['200,70,300', []]
+  ])
+  const targetCapacities = new Map([['200,70,300', 500]])
+
+  const { enderItems, runner } = buildMockRunnerHarness(t, { chests, targetCapacities })
+  // Pre-seed 10 matching shulkers already sitting inside the ender chest before start
+  enderItems.push(...mkShulkers(10))
+
+  await runner.start({
+    account: 'PlayerOne',
+    topology: 'one_to_one',
+    mode: 'target_count',
+    quantity: { unit: 'items', rawAmount: 40 },
+    hopperOptions: { sourceEmptyConfirmCount: 1, targetFullConfirmCount: 1, sourceRefillWaitMs: 1, targetDrainWaitMs: 1 },
+    sources: [{ shard: '108', chests: ['100 64 200'] }],
+    targets: [{ shard: '68', chests: ['200 70 300'] }]
+  })
+
+  for (let i = 0; i < 200 && runner.isRunning(); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  const snap = runner.getSnapshot()
+  assert.equal(snap.status, 'completed')
+  assert.equal(snap.lastOutcome, 'completed_target_count')
+  assert.equal(snap.deliveredCount, 40)
+  assert.equal(chests.get('200,70,300').length, 40)
 })
