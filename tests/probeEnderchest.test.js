@@ -163,24 +163,13 @@ test('probeEnderChestOpen falls back through default strategies and releases sne
   assert.equal(summarizeWindow(null), null)
 })
 
-test('openEnderChestWindow syncs bot.look and falls back to unfly strategy when flying blocks sneak', async () => {
+test('openEnderChestWindow descends with sneak and left-clicks while flying', async () => {
   const bot = createMockProbeBot()
   bot.entity.onGround = false
+  bot.blockAt = position => ({ name: 'stone', boundingBox: 'block', position })
   bot.inventory.slots[36] = { name: 'ender_chest', count: 1, slot: 36 }
-  let lookCalls = 0
-  bot.look = async (yaw, pitch, force) => {
-    lookCalls++
-    bot.entity.yaw = yaw
-    bot.entity.pitch = pitch
-    assert.equal(force, true)
-  }
-
-  let isFlying = true
   bot.on('mockPacket', (name, payload) => {
-    if (name === 'abilities') {
-      isFlying = (payload.flags & 2) !== 0
-    }
-    if (name === 'arm_animation' && bot.controlStates.sneak === true && !isFlying && bot.entity.pitch > 1) {
+    if (name === 'block_dig' && payload.status === 0 && bot.controlStates.sneak === true) {
       const win = {
         id: 11,
         type: 'minecraft:generic_9x3',
@@ -200,12 +189,17 @@ test('openEnderChestWindow syncs bot.look and falls back to unfly strategy when 
     lookDelayMs: 0,
     sneakDelayMs: 0,
     tickIntervalMs: 0,
-    waitMs: 40
+    waitMs: 40,
+    sleep: async () => {}
   })
 
   assert.equal(res.ok, true)
-  assert.equal(res.strategy, 'look_up_hold_sneak_unfly_arm_animation')
-  assert.ok(lookCalls >= 1)
-  // Flying restored in release() because onGround === false
-  assert.equal(isFlying, true)
+  assert.equal(res.strategy, 'hold_sneak_left_click_block')
+  const shiftDown = bot._client.packets.findIndex(p => p.name === 'player_input' && p.payload.inputs.shift === true)
+  const leftClick = bot._client.packets.findIndex(p => p.name === 'block_dig' && p.payload.status === 0)
+  assert.ok(shiftDown >= 0)
+  assert.ok(leftClick > shiftDown)
+  assert.equal(bot._client.packets.some(p => p.name === 'abilities' && p.payload.flags === 0), false)
+  assert.equal(bot.entity.onGround, false)
+  assert.equal(bot.controlStates.sneak, false)
 })
