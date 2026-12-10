@@ -42,6 +42,8 @@ test('WebUI server serves HTML, preset CRUD, account list, status, and SSE strea
   assert.ok(html.includes('ambient-strip'))
   assert.ok(html.includes('login-account-btn'))
   assert.ok(html.includes('role="tablist"'))
+  assert.ok(html.includes('https://github.com/ZhongSheng-dev/DeliveryBot-ForMcfallout/issues'))
+  assert.ok(html.includes('zhongsheng_'))
 
   const cssRes = await fetch(`${url}/styles.css`)
   assert.equal(cssRes.status, 200)
