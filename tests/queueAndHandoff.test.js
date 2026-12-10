@@ -487,3 +487,138 @@ test('starting a new task clears logs from the previous run', async t => {
   assert.equal(run2Logs.some(l => l.message.includes('來源箱 #1 取得 2 單位')), false)
   assert.ok(run2Logs.some(l => l.message.includes('準備啟動任務')))
 })
+
+test('completed_target_full with unreturnable leftover stays completed (not error) when last job in queue', async t => {
+  // Source starts with 10 shulkers; capacity 10. Simulate hopper refilling source back to full before handoff!
+  const chests = new Map([
+    ['100,64,200', makeItems('shulker_box', 10)],
+    ['200,70,300', []]
+  ])
+  const capacities = new Map([
+    ['100,64,200', 10],
+    ['200,70,300', 4]
+  ])
+
+  let refilledSource = false
+  const h = createMultiJobHarness(t, {
+    chests,
+    capacities,
+    onOpenChest: async key => {
+      // Once bot arrives at target chest, hoppers refill source chest completely full!
+      if (key === '200,70,300' && !refilledSource) {
+        refilledSource = true
+        chests.set('100,64,200', makeItems('shulker_box', 10))
+      }
+    }
+  })
+
+  queueStore.addJob({
+    name: '滿箱但來源回補滿',
+    config: {
+      account: 'PlayerOne',
+      topology: 'one_to_one',
+      mode: 'fill_target',
+      enderChest: { enabled: false },
+      hopperOptions: { sourceEmptyConfirmCount: 1, targetFullConfirmCount: 1, sourceRefillWaitMs: 1, targetDrainWaitMs: 1, maxTargetFullWaitMs: 5 },
+      leftover: {
+        policy: 'keep_if_next_job_same_filter',
+        fallbackChain: ['return_any_source', 'stop_and_alert']
+      },
+      sources: [{ shard: '10', chests: ['100 64 200'] }],
+      targets: [{ shard: '10', chests: ['200 70 300'] }]
+    }
+  }, { runtimeRoot: h.runtimeRoot })
+
+  await h.runner.startQueue()
+  for (let i = 0; i < 200 && h.runner.isRunning(); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  const snap = h.runner.getSnapshot()
+  assert.equal(snap.status, 'completed')
+  assert.equal(snap.lastOutcome, 'queue_completed')
+  assert.equal(snap.lastError, null)
+  assert.ok(snap.lastWarning && snap.lastWarning.includes('主背包 6'))
+  assert.equal(chests.get('200,70,300').length, 4)
+
+  const q = queueStore.getQueue({ runtimeRoot: h.runtimeRoot })
+  assert.equal(q.jobs[0].status, 'completed')
+  assert.equal(q.jobs[0].stats.outcome, 'completed_target_full')
+  assert.equal(q.jobs[0].stats.error, null)
+  assert.ok(q.jobs[0].stats.warning && q.jobs[0].stats.warning.includes('主背包 6'))
+  assert.ok(h.notifications.some(n => n.type === 'queue_completed'))
+  assert.equal(h.notifications.some(n => n.type === 'task_error'), false)
+})
+
+test('completed_target_full with unreturnable leftover marks job completed and pauses queue before next job to prevent mixing', async t => {
+  const chests = new Map([
+    ['100,64,200', makeItems('shulker_box', 10)],
+    ['200,70,300', []],
+    ['300,64,400', makeItems('stone', 3)],
+    ['310,64,400', []]
+  ])
+  const capacities = new Map([
+    ['100,64,200', 10],
+    ['200,70,300', 4],
+    ['300,64,400', 54],
+    ['310,64,400', 54]
+  ])
+
+  let refilledSource = false
+  const h = createMultiJobHarness(t, {
+    chests,
+    capacities,
+    onOpenChest: async key => {
+      if (key === '200,70,300' && !refilledSource) {
+        refilledSource = true
+        chests.set('100,64,200', makeItems('shulker_box', 10))
+      }
+    }
+  })
+
+  queueStore.addJob({
+    name: '工作1 滿箱殘留',
+    config: {
+      account: 'PlayerOne',
+      topology: 'one_to_one',
+      mode: 'fill_target',
+      enderChest: { enabled: false },
+      hopperOptions: { sourceEmptyConfirmCount: 1, targetFullConfirmCount: 1, sourceRefillWaitMs: 1, targetDrainWaitMs: 1, maxTargetFullWaitMs: 5 },
+      sources: [{ shard: '10', chests: ['100 64 200'] }],
+      targets: [{ shard: '10', chests: ['200 70 300'] }]
+    }
+  }, { runtimeRoot: h.runtimeRoot })
+
+  queueStore.addJob({
+    name: '工作2 後續任務',
+    config: {
+      account: 'PlayerOne',
+      topology: 'one_to_one',
+      mode: 'drain_once',
+      itemFilter: { mode: 'custom_items', customItemIds: ['stone'] },
+      enderChest: { enabled: false },
+      sources: [{ shard: '10', chests: ['300 64 400'] }],
+      targets: [{ shard: '10', chests: ['310 64 400'] }]
+    }
+  }, { runtimeRoot: h.runtimeRoot })
+
+  await h.runner.startQueue()
+  for (let i = 0; i < 200 && h.runner.isRunning(); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  const snap = h.runner.getSnapshot()
+  assert.equal(snap.status, 'stopped')
+  assert.equal(snap.lastOutcome, 'stopped_leftover_remaining')
+  assert.equal(snap.lastError, null)
+  assert.ok(snap.lastWarning && snap.lastWarning.includes('主背包 6'))
+
+  const q = queueStore.getQueue({ runtimeRoot: h.runtimeRoot })
+  assert.equal(q.jobs[0].status, 'completed')
+  assert.equal(q.jobs[0].stats.outcome, 'completed_target_full')
+  assert.equal(q.jobs[0].stats.error, null)
+  assert.equal(q.jobs[1].status, 'pending')
+  assert.equal(chests.get('310,64,400').length, 0)
+  assert.ok(h.notifications.some(n => n.type === 'handoff_alert'))
+  assert.equal(h.notifications.some(n => n.type === 'task_error'), false)
+})

@@ -274,13 +274,13 @@ function updateAmbientLight (snap) {
     text = '已暫停'
   } else if (status === 'completed') {
     visualState = 'completed'
-    text = '已完成'
+    text = snap.lastWarning ? `已完成 · ${snap.lastWarning}` : '已完成'
   } else if (status === 'error') {
     visualState = 'error'
     text = `錯誤：${snap.lastError?.kickReasonText || snap.lastError?.message || snap.lastError?.code || 'unknown'}`
   } else if (status === 'stopped') {
     visualState = 'stopped'
-    text = '已停止'
+    text = snap.lastWarning ? `已停止 · ${snap.lastWarning}` : '已停止'
   }
 
   els.ambientStrip.dataset.state = visualState
@@ -521,8 +521,9 @@ function renderQueue (queue, warnings = []) {
     const meta = document.createElement('div')
     meta.className = 'meta-line'
     const deliveredPart = job.stats?.delivered ? ` · 已搬 ${job.stats.delivered}` : ''
+    const warnPart = job.stats?.warning ? ` · 提醒：${job.stats.warning}` : ''
     const errPart = job.stats?.error ? ` · 錯誤：${job.stats.error}` : ''
-    meta.textContent = `${TOPOLOGY_LABELS[cfg.topology] || cfg.topology} · ${MODE_LABELS[cfg.mode] || cfg.mode} · 分流 ${srcShards} -> ${tgtShards} · 殘留：${LEFTOVER_LABELS[loPolicy] || loPolicy}${deliveredPart}${errPart}`
+    meta.textContent = `${TOPOLOGY_LABELS[cfg.topology] || cfg.topology} · ${MODE_LABELS[cfg.mode] || cfg.mode} · 分流 ${srcShards} -> ${tgtShards} · 殘留：${LEFTOVER_LABELS[loPolicy] || loPolicy}${deliveredPart}${warnPart}${errPart}`
 
     card.append(head, meta)
     els.queueList.appendChild(card)
